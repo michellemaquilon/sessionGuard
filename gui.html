@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SessionGuard Demo</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1c2024; --muted: #5f6b76;
+    --border: #d9dee3; --victim: #1f6feb; --attacker: #c0392b;
+    --ok: #1a7f37; --bad: #c0392b; --warn: #9a6700; --code-bg: #0f1419; --code-text: #d6e2ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1116; --card: #161b22; --text: #e6edf3; --muted: #8b98a5;
+      --border: #2a313a; --victim: #58a6ff; --attacker: #ff7b72;
+      --ok: #3fb950; --bad: #ff7b72; --warn: #d29922; --code-bg: #0a0d12; --code-text: #d6e2ee;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 20px 24px 8px; max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; color: var(--muted); }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px 24px 40px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .card h2 { margin: 0 0 4px; font-size: 16px; }
+  .card.victim { border-top: 4px solid var(--victim); }
+  .card.attacker { border-top: 4px solid var(--attacker); }
+  .who { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+  .who code { font-size: 12px; }
+  .btns { display: flex; flex-direction: column; gap: 8px; }
+  button { font: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+           background: var(--card); color: var(--text); cursor: pointer; text-align: left; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--victim); border-color: var(--victim); color: #fff; }
+  button.danger { background: var(--attacker); border-color: var(--attacker); color: #fff; }
+  button small { display: block; opacity: .85; font-size: 12px; }
+  .stolen { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .stolen code { display: block; margin-top: 4px; padding: 8px; background: var(--code-bg);
+                 color: var(--code-text); border-radius: 6px; word-break: break-all; font-size: 12px; }
+  .score-row { margin-top: 16px; }
+  .score-row h2 { font-size: 16px; margin: 0 0 8px; }
+  .log { margin-top: 16px; }
+  .log h2 { font-size: 16px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+  .log h2 button { padding: 4px 10px; font-size: 13px; }
+  #log { background: var(--code-bg); color: var(--code-text); border-radius: 8px; padding: 12px;
+         height: 340px; overflow-y: auto; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .entry { padding: 6px 0; border-bottom: 1px solid #ffffff14; }
+  .entry:last-child { border-bottom: 0; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-weight: 700; margin-right: 6px; font-size: 11.5px; }
+  .tag.ok { background: #1a7f3733; color: #56d364; }
+  .tag.bad { background: #c0392b33; color: #ff8b82; }
+  .tag.info { background: #58a6ff22; color: #79b8ff; }
+  .tag.warn { background: #9a670033; color: #e3b341; }
+  .detail { color: #9fb0c0; display: block; margin-left: 2px; white-space: pre-wrap; }
+  .legend { margin-top: 14px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>SessionGuard: session hijacking vs. 2FA</h1>
+  <p>A lab simulation. Everything runs on this machine against this demo app only. The "attacker" is a pretend second device.</p>
+</header>
+
+<main>
+  <div class="cols">
+    <section class="card victim">
+      <h2>Victim: alice</h2>
+      <div class="who">Real device: IP <code>10.0.0.5</code>, browser <code>VictimBrowser/1.0</code></div>
+      <div class="btns">
+        <button id="btnLogin" class="primary" onclick="victimLogin()">
+          1. Log in with password + 2FA
+          <small>Registers alice (if needed), then completes the TOTP step</small>
+        </button>
+        <button id="btnVictimUnsafe" onclick="victimVisit('unsafe')" disabled>
+          Visit dashboard (unprotected route)
+        </button>
+        <button id="btnVictimProt" onclick="victimVisit('protected', VICTIM)" disabled>
+          Visit dashboard (SessionGuard route)
+        </button>
+        <button id="btnSwitch" onclick="victimVisit('protected', SWITCHED)" disabled>
+          Switch wifi to mobile data, then visit (SessionGuard)
+          <small>Only the IP changes. Should NOT be treated as a hijack.</small>
+        </button>
+      </div>
+    </section>
+
+    <section class="card attacker">
+      <h2>Attacker (simulated)</h2>
+      <div class="who">Different network: IP <code>203.0.113.9</code>, tool <code>AttackerScript/1.0</code>. Never sees the password or the 2FA code.</div>
+      <div class="btns">
+        <button id="btnSteal" class="danger" onclick="steal()" disabled>
+          2. Steal the session cookie
+          <small>Simulates what an AiTM phishing proxy would capture</small>
+        </button>
+        <button id="btnReplayUnsafe" onclick="replay('unsafe')" disabled>
+          3a. Replay it against the unprotected route
+        </button>
+        <button id="btnReplayProt" onclick="replay('protected')" disabled>
+          3b. Replay it against the SessionGuard route
+        </button>
+      </div>
+      <div class="stolen" id="stolenBox" hidden>Stolen token:<code id="stolenVal"></code></div>
+    </section>
+  </div>
+
+  <section class="log">
+    <h2>Event log <button onclick="resetAll()">Reset demo</button></h2>
+    <div id="log"></div>
+    <div class="legend">Tip: after SessionGuard revokes a session, click step 1 again to start a fresh one.</div>
+  </section>
+</main>
+
+<script>
+const VICTIM   = { ip: "10.0.0.5",      ua: "VictimBrowser/1.0" };
+const ATTACKER = { ip: "203.0.113.9",   ua: "AttackerScript/1.0" };
+const SWITCHED = { ip: "172.56.4.20",   ua: "VictimBrowser/1.0" };
+const USER = "alice", PASS = "hunter2";
+
+let victimToken = null;   // the real session (held by the victim's browser)
+let stolenToken = null;   // what the attacker obtained
+
+const $ = (id) => document.getElementById(id);
+
+function log(kind, title, detail) {
+  const el = document.createElement("div");
+  el.className = "entry";
+  const label = { ok: "OK", bad: "BLOCKED", info: "INFO", warn: "NOTE" }[kind] || kind;
+  el.innerHTML = '<span class="tag ' + kind + '">' + label + '</span>' + escapeHtml(title) +
+                 (detail ? '<span class="detail">' + escapeHtml(detail) + '</span>' : '');
+  $("log").appendChild(el);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+// All requests omit cookies and send the token explicitly, so it is always
+// obvious which "device" is making each request.
+async function api(path, { method = "GET", body, who, token } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (who) { headers["X-Forwarded-For"] = who.ip; headers["X-Demo-UA"] = who.ua; }
+  if (token) headers["X-Session-Id"] = token;
+  const res = await fetch(path, { method, headers, credentials: "omit",
+                                  body: body ? JSON.stringify(body) : undefined });
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  return { status: res.status, data };
+}
+
+function setEnabled(ids, on) { ids.forEach(id => { $(id).disabled = !on; }); }
+
+async function victimLogin() {
+  setEnabled(["btnLogin"], false);
+  victimToken = null; stolenToken = null;
+  $("stolenBox").hidden = true;
+  setEnabled(["btnSteal", "btnReplayUnsafe", "btnReplayProt", "btnVictimUnsafe", "btnVictimProt", "btnSwitch"], false);
+
+  // register (ignore "already exists")
+  const reg = await api("/register", { method: "POST", body: { username: USER, password: PASS } });
+  if (reg.status === 200) log("info", "Registered alice and created her TOTP secret");
+
+  const login = await api("/login", { method: "POST", body: { username: USER, password: PASS } });
+  if (login.status !== 200) { log("bad", "Password login failed", JSON.stringify(login.data)); setEnabled(["btnLogin"], true); return; }
+  log("info", "Password accepted, 2FA required");
+
+  const t = await api("/demo/totp/" + USER);
+  log("info", "Authenticator app shows code " + t.data.code, "(demo helper standing in for alice's phone)");
+
+  const v = await api("/verify-2fa", { method: "POST", who: VICTIM,
+                      body: { challenge_id: login.data.challenge_id, code: t.data.code } });
+  if (v.status !== 200) { log("bad", "2FA failed", JSON.stringify(v.data)); setEnabled(["btnLogin"], true); return; }
+
+  victimToken = v.data.session_id;
+  log("ok", "alice is logged in WITH 2FA", "Session bound to IP " + v.data.bound_ip + " and " + v.data.bound_ua);
+  setEnabled(["btnLogin", "btnSteal", "btnVictimUnsafe", "btnVictimProt", "btnSwitch"], true);
+}
+
+async function victimVisit(route, who) {
+  who = who || VICTIM;
+  const r = await api("/dashboard/" + route, { who, token: victimToken });
+  report("alice from " + who.ip + " -> /" + route, r);
+}
+
+function steal() {
+  stolenToken = victimToken;
+  $("stolenVal").textContent = stolenToken;
+  $("stolenBox").hidden = false;
+  log("warn", "Attacker captured alice's session token",
+      "The attacker never had her password or her 2FA code. 2FA was already completed by alice, and the token proves it.");
+  setEnabled(["btnReplayUnsafe", "btnReplayProt"], true);
+}
+
+async function replay(route) {
+  const r = await api("/dashboard/" + route, { who: ATTACKER, token: stolenToken });
+  report("ATTACKER from " + ATTACKER.ip + " -> /" + route, r);
+}
+
+function report(what, r) {
+  const d = r.data;
+  if (r.status === 200) {
+    const unsafe = (d.message || "").includes("UNSAFE");
+    const attacker = what.startsWith("ATTACKER");
+    if (attacker && unsafe) {
+      log("bad", what + ": ATTACKER GOT IN as " + (d.message || ""), "2FA bypassed. The server only checked that the token existed.");
+    } else {
+      log("ok", what + ": allowed", (d.message || "") + (d.risk_score !== undefined ? "\nrisk score: " + d.risk_score + " (threshold 50)" : ""));
+    }
+  } else if (r.status === 403) {
+    log("bad", what + ": BLOCKED by SessionGuard (risk " + d.risk_score + ")",
+        (d.reasons || []).map(x => " - " + x).join("\n") + "\n" + (d.action || ""));
+    setEnabled(["btnVictimUnsafe", "btnVictimProt", "btnSwitch", "btnReplayUnsafe", "btnReplayProt"], false);
+  } else {
+    log("bad", what + ": " + r.status, JSON.stringify(d));
+  }
+}
+
+async function resetAll() {
+  await api("/demo/reset", { method: "POST" });
+  victimToken = null; stolenToken = null;
+  $("stolenBox").hidden = true;
+  $("log").innerHTML = "";
+  setEnabled(["btnLogin"], true);
+  setEnabled(["btnSteal", "btnReplayUnsafe", "btnReplayProt", "btnVictimUnsafe", "btnVictimProt", "btnSwitch"], false);
+  log("info", "Demo state cleared");
+}
+
+log("info", "Ready. Start with step 1 on the left.");
+</script>
+</body>
+</html>
